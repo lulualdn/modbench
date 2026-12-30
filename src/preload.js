@@ -6,6 +6,6 @@ contextBridge.exposeInMainWorld('bench', {
     if (r.error) throw new Error(r.error);
     return r.value;
   },
-  on: (ch, fn) => { if (['toast', 'inbox', 'changed', 'progress', 'state', 'lan', 'shared'].includes(ch)) ipcRenderer.on(ch, (_e, d) => fn(d)); },
+  on: (ch, fn) => { if (['toast', 'inbox', 'changed', 'progress', 'state', 'lan', 'shared', 'friends', 'crash'].includes(ch)) ipcRenderer.on(ch, (_e, d) => fn(d)); },
   pathOf: (file) => webUtils.getPathForFile(file),
 });

@@ -140,3 +140,29 @@ button.play:hover:not(:disabled) { background: linear-gradient(#0aac59, #008a45)
 .install .acts { opacity: 0; } .install:hover .acts, .install:focus-within .acts { opacity: 1; }
 button.go { background: #008542; border: 2px solid #0c0c0c; box-shadow: inset 0 2px #27ce40; color: #fff; }
 .stage { flex: 1; min-height: 0; position: relative; overflow: hidden; container-type: size; background: #000; }
+
+/* Profil ModBench, skins virtuels et amis */
+.skin-face { border-radius: 3px; flex: none; image-rendering: pixelated; background: #1e1e1e; }
+.prof-head { display: flex; gap: 12px; align-items: center; padding: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 3px; }
+.skin-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.skin-opt { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 4px; font-size: 11.5px; background: var(--card); border: 1px solid var(--line); border-radius: 3px; }
+.skin-opt.on { border-color: #27ce40; background: #17331e; }
+.ms-box { padding: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 3px; display: grid; gap: 6px; }
+.code-pill { background: var(--card); border: 1px solid var(--line); padding: 5px 10px; border-radius: 3px; font-weight: 600; letter-spacing: .04em; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #6b7280; margin-right: 7px; vertical-align: middle; }
+.dot.on { background: #27ce40; }
+.dot.host { background: #38bdf8; box-shadow: 0 0 6px #38bdf8; }
+
+/* Editeur de skin & pop-up crash */
+dialog.wide-dlg { width: min(760px, 92vw); max-height: 90vh; }
+.ed-wrap { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+.ed-left { display: grid; gap: 10px; }
+.ed-canvas { border: 1px solid var(--line); cursor: crosshair; touch-action: none; background: #1a1a1a; }
+.ed-right { flex: 1; min-width: 220px; display: grid; gap: 10px; justify-items: center; }
+.ed-prevs { display: flex; gap: 16px; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 3px; }
+.ed-prev { background: transparent; }
+.pal { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; max-width: 256px; }
+.pal input[type=color] { width: 28px; height: 28px; padding: 0; border: 1px solid var(--line); background: none; cursor: pointer; }
+.swatch { width: 22px; height: 22px; padding: 0; border-radius: 3px; border: 1px solid #0008; }
+.crash-summary { padding: 10px 12px; margin-bottom: 12px; background: color-mix(in srgb, var(--bad) 15%, var(--card)); border-left: 4px solid var(--bad); border-radius: 3px; font-size: 13.5px; }
+.crash-log { margin: 0; padding: 12px; background: #141414; border: 1px solid var(--line); border-radius: 3px; font: 12px/1.45 Consolas, "Cascadia Mono", monospace; color: #e5e7eb; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

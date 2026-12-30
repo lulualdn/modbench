@@ -5,7 +5,7 @@ const KINDS = { mod: 'Mod', resourcepack: 'Pack de ressources', shaderpack: 'Sha
 const TYPES = { mod: 'Mods', resourcepack: 'Packs de ressources', shader: 'Shaders', datapack: 'Datapacks', modpack: 'Modpacks' };
 const SITES = { CurseForge: 'https://www.curseforge.com/minecraft', 'Planet Minecraft': 'https://www.planetminecraft.com/mods/', OptiFine: 'https://optifine.net/downloads', GitHub: 'https://github.com/search?q=minecraft+mod&type=repositories' };
 
-let S = { accounts: [], instances: [], inbox: [], settings: {} };
+let S = { accounts: [], instances: [], inbox: [], settings: {}, profile: {}, gallery: [] };
 let tab = 'home';
 let updates = {};
 let drawing = 0;
@@ -89,11 +89,47 @@ function cube() {
   return c;
 }
 const account = () => S.accounts.find((a) => a.active) || S.accounts[0];
-const playerLabel = () => S.settings.playerName || (account() ? account().name : '');
+const profile = () => S.profile || {};
+const playerLabel = () => profile().effectivePseudo || S.settings.playerName || (account() ? account().name : '') || 'Profil ModBench';
+function skinFace(skin, size = 28) {
+  const c = h('canvas', { width: size, height: size, className: 'skin-face' });
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  const drawPreset = (id) => {
+    const p = (S.gallery || []).find((x) => x.id === id) || (S.gallery || [])[0] || { skin: '#c6906b', hair: '#4a3222', eyes: '#3b4cca' };
+    const u = size / 8;
+    g.fillStyle = p.skin; g.fillRect(0, 0, size, size);
+    g.fillStyle = p.hair; g.fillRect(0, 0, size, u * 2); g.fillRect(0, u * 2, u, u * 2); g.fillRect(u * 7, u * 2, u, u * 2);
+    g.fillStyle = '#fff'; g.fillRect(u, u * 3, u * 2, u); g.fillRect(u * 5, u * 3, u * 2, u);
+    g.fillStyle = p.eyes; g.fillRect(u * 2, u * 3, u, u); g.fillRect(u * 5, u * 3, u, u);
+    g.fillStyle = p.hair; g.fillRect(u * 3, u * 6, u * 2, u);
+  };
+  if (skin && skin.skinType === 'microsoft' && (skin.msName || (account() && account().name))) {
+    const img = new Image();
+    img.onload = () => { g.clearRect(0, 0, size, size); g.drawImage(img, 0, 0, size, size); };
+    img.onerror = () => drawPreset(skin.skinId);
+    img.src = `https://mc-heads.net/avatar/${encodeURIComponent(skin.msName || account().name)}/${size}`;
+    drawPreset(skin.skinId);
+  } else if (skin && skin.skinType === 'custom' && (skin.skinData || skin.skinUrl)) {
+    const img = new Image();
+    img.onload = () => {
+      g.clearRect(0, 0, size, size);
+      g.drawImage(img, 8, 8, 8, 8, 0, 0, size, size);
+      g.drawImage(img, 40, 8, 8, 8, 0, 0, size, size);
+    };
+    img.onerror = () => drawPreset(skin.skinId);
+    img.src = skin.skinData ? `data:image/png;base64,${skin.skinData}` : skin.skinUrl;
+  } else {
+    drawPreset(skin && skin.skinId);
+  }
+  return c;
+}
 const JAVA_TABS = { home: 'Jouer', installs: 'Installations', installed: 'Contenu', browse: 'Parcourir', multi: 'Multijoueur' };
 const go = (id) => () => { tab = id; draw(); };
 function drawSide() {
-  $('#account').replaceChildren(art('face'), h('span', {}, h('b', {}, playerLabel() || 'Se connecter'), h('small', {}, S.settings.playerName ? 'Hors ligne' : 'Compte Microsoft')), h('i', { className: 'chev' }));
+  const p = profile();
+  const sub = p.useMsName && account() ? 'Compte Microsoft' : (p.friendCode || 'Profil ModBench');
+  $('#account').replaceChildren(skinFace(p, 28), h('span', {}, h('b', {}, playerLabel()), h('small', {}, sub)), h('i', { className: 'chev' }));
   const waiting = S.inbox.filter((x) => x.status === 'held' || x.status === 'error').length;
   const row = (id, icon, top, label, on) => h('button', { className: 'side-row', 'aria-current': String(on), onclick: go(id) }, icon,
     h('span', {}, top ? h('small', {}, top) : null, h('b', {}, label)), id === 'inbox' && waiting ? h('span', { className: 'count' }, String(waiting)) : null);
@@ -221,35 +257,203 @@ function newsBox() {
   return box;
 }
 function accountDialog() {
-  const name = h('input', { value: S.settings.playerName || '', placeholder: 'Pseudo', maxLength: 16 });
+  const p = { ...profile() };
+  let skinType = p.skinType || 'gallery';
+  let skinId = p.skinId || 'steve';
+  let skinModel = p.skinModel || 'classic';
+  let skinData = p.skinData || null;
+  const ms = account();
+
+  const previewBox = h('div', { className: 'prof-head' });
+  const name = h('input', { value: p.pseudo || '', placeholder: 'Pseudo libre (3–16 car.)', maxLength: 16 });
+  const modelSel = h('select', { onchange: (e) => { skinModel = e.target.value; } },
+    h('option', { value: 'classic', selected: skinModel === 'classic' }, 'Modèle Classique'),
+    h('option', { value: 'slim', selected: skinModel === 'slim' }, 'Modèle Fin (Slim)'));
+  const useMsName = h('input', { type: 'checkbox', checked: !!p.useMsName, disabled: !ms });
+  const useMsSkin = h('input', { type: 'checkbox', checked: !!p.useMsSkin, disabled: !ms });
+
+  const renderPreview = () => {
+    const cur = {
+      skinType: useMsSkin.checked && ms ? 'microsoft' : skinType,
+      skinId,
+      skinData,
+      msName: ms && ms.name,
+    };
+    const shownName = useMsName.checked && ms ? ms.name : (name.value.trim() || 'Joueur');
+    previewBox.replaceChildren(
+      skinFace(cur, 48),
+      h('div', { className: 'grow' },
+        h('b', {}, shownName),
+        h('div', { className: 'sub' }, p.friendCode ? `Code ami : ${p.friendCode}` : 'Profil local (ajoute le service Cloudflare pour les amis)')),
+      p.friendCode ? btn('Copier', () => { navigator.clipboard.writeText(p.friendCode); toast('Code ami copié'); }, 'small') : null,
+    );
+  };
+
+  const galleryGrid = h('div', { className: 'skin-grid' });
+  const drawGallery = () => {
+    galleryGrid.replaceChildren(...(S.gallery || []).map((g) => {
+      const active = skinType === 'gallery' && skinId === g.id && !useMsSkin.checked;
+      return h('button', {
+        type: 'button',
+        className: `skin-opt${active ? ' on' : ''}`,
+        onclick: () => { skinType = 'gallery'; skinId = g.id; skinModel = g.model; useMsSkin.checked = false; modelSel.value = g.model; drawGallery(); renderPreview(); },
+      }, skinFace({ skinType: 'gallery', skinId: g.id }, 32), h('span', {}, g.name));
+    }));
+  };
+
+  name.oninput = renderPreview;
+  useMsName.onchange = () => { name.disabled = useMsName.checked && !!ms; renderPreview(); };
+  useMsSkin.onchange = () => { drawGallery(); renderPreview(); };
+  name.disabled = useMsName.checked && !!ms;
+  drawGallery();
+  renderPreview();
+
   const [ok, foot] = footer('Enregistrer');
-  open('Compte', h('form', { onsubmit: async (e) => { e.preventDefault(); ok.disabled = true; try { await call('setName', name.value.trim()); dlg.close(); await refresh(); } catch { ok.disabled = false; } } },
-    h('p', { style: 'margin:0' }, S.accounts.length ? `Connecté : ${S.accounts.map((a) => a.name).join(', ')}` : 'Connecte une fois ton compte Microsoft : dans MultiMC, « Comptes » en haut à droite.'),
-    btn(S.accounts.length ? 'Gérer les comptes' : 'Se connecter', () => quiet(call('openAccounts'))),
-    h('label', {}, 'Pseudo hors ligne, pour jouer en solo (vide = compte Microsoft)', name), foot));
+  open('Profil ModBench', h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      ok.disabled = true;
+      try {
+        await call('saveProfile', {
+          pseudo: name.value.trim() || (ms ? ms.name : 'Joueur'),
+          skinType: useMsSkin.checked && ms ? 'microsoft' : skinType,
+          skinId,
+          skinModel,
+          skinData,
+          useMsName: useMsName.checked && !!ms,
+          useMsSkin: useMsSkin.checked && !!ms,
+        });
+        dlg.close();
+        await refresh();
+      } catch { ok.disabled = false; }
+    },
+  },
+  previewBox,
+  h('label', {}, 'Pseudo en jeu', name),
+  h('div', { className: 'sub' }, 'Skin virtuel (galerie ou PNG 64×64)'),
+  galleryGrid,
+  h('div', { className: 'bar' },
+    btn('Créer / Éditer…', async () => {
+      const base = skinType === 'custom' && skinData ? skinData : await call('renderGallerySkin', skinId);
+      skinEditorDialog(base, (editedBase64) => {
+        skinType = 'custom';
+        skinData = editedBase64;
+        useMsSkin.checked = false;
+        drawGallery();
+        renderPreview();
+        toast('Skin personnalisé prêt ! Enregistre ton profil pour le partager.');
+      });
+    }, 'go'),
+    btn('Importer PNG…', async () => {
+      const res = await call('pickSkinPng');
+      if (!res) return;
+      skinType = 'custom';
+      skinData = res.base64;
+      useMsSkin.checked = false;
+      drawGallery();
+      renderPreview();
+      toast('Skin PNG importé');
+    }),
+    modelSel),
+  h('div', { className: 'ms-box' },
+    h('div', { className: 'bar', style: 'margin-bottom:6px' },
+      h('span', { className: 'grow sub' }, ms ? `Compte Microsoft lié : ${ms.name}` : 'Compte Microsoft (optionnel)'),
+      btn(ms ? 'Gérer' : 'Lier un compte', () => quiet(call('openAccounts')), 'small')),
+    h('label', { className: 'check' }, useMsName, 'Utiliser le pseudo Microsoft'),
+    h('label', { className: 'check' }, useMsSkin, 'Utiliser le skin Microsoft')),
+  foot));
 }
 
-// ---- Multijoueur ----
+// ---- Multijoueur & Amis ----
 async function viewMulti() {
   const i = active();
-  const m = await call('multiplayer');
+  const [m, f] = await Promise.all([call('multiplayer'), call('friends').catch(() => ({ configured: false, friends: [], incoming: [], outgoing: [], invites: [] }))]);
   const mmc = i.source === 'multimc';
-  const has = mmc && (await call('content', i.id)).some((c) => c.id === 'e4mc' || c.id === 'e4mc_minecraft');
+  const items = mmc ? await call('content', i.id) : [];
+  const hasE4mc = items.some((c) => c.id === 'e4mc' || c.id === 'e4mc_minecraft');
+  const hasCsl = items.some((c) => /customskinloader/i.test(c.id || c.name || ''));
   const addr = h('input', { placeholder: 'Adresse ou lien d\'invitation', ariaLabel: 'Adresse ou lien d\'invitation' });
   const join = async () => {
     const v = addr.value.trim();
     if (/^modbench:|#/i.test(v)) return sharedDialog(await call('readLink', v));
     if (v) await call('launch', i.id, v);
   };
-  return [h('h2', { className: 'sec' }, 'Inviter des amis'),
+  const joinFriend = async (address, packShare) => {
+    if (packShare) {
+      const p = await call('readLink', `modbench://${packShare}`);
+      if (i.mc === p.mc && i.loader === p.loader) return call('launch', i.id, address);
+      return sharedDialog(p);
+    }
+    await call('launch', i.id, address);
+  };
+
+  const friendCodeInput = h('input', { placeholder: 'Code ami (ex: MB-ABCD-1234)', ariaLabel: 'Code ami' });
+  const addFriend = async () => {
+    const code = friendCodeInput.value.trim();
+    if (!code) return;
+    await call('addFriend', code);
+    friendCodeInput.value = '';
+    draw();
+  };
+
+  const sortedFriends = [...(f.friends || [])].sort((a, b) => Number(b.online) - Number(a.online) || a.displayName.localeCompare(b.displayName));
+  const friendRows = sortedFriends.map((fr) => {
+    const statusText = fr.e4mcAddress
+      ? `Héberge : ${fr.instanceName || 'une partie'}${fr.mcVersion ? ` (${fr.mcVersion})` : ''}`
+      : fr.status === 'playing'
+        ? `En jeu : ${fr.instanceName || 'Minecraft'}`
+        : fr.online ? 'En ligne' : 'Hors ligne';
+    return h('div', { className: 'item' },
+      skinFace(fr, 36),
+      h('div', { className: 'grow' },
+        h('div', { className: 't' }, h('span', { className: `dot ${fr.online ? (fr.e4mcAddress ? 'host' : 'on') : ''}` }), fr.displayName),
+        h('p', {}, statusText)),
+      fr.e4mcAddress ? btn('Rejoindre', busy(() => joinFriend(fr.e4mcAddress, fr.packShare)), 'go') : null,
+      !fr.e4mcAddress && m.online && fr.online ? btn('Inviter', busy(() => call('inviteFriend', fr.id, m.online)), 'small') : null,
+      btn('×', async () => { await call('removeFriend', fr.id); draw(); }, 'plain'));
+  });
+
+  const friendsSection = !f.configured
+    ? [
+      h('h2', { className: 'sec' }, 'Amis ModBench'),
+      h('div', { className: 'field' },
+        h('div', { className: 'grow path' }, 'Configure l\'adresse du service Cloudflare dans Réglages pour ajouter des amis, voir qui est en ligne et rejoindre leur partie en un clic.'),
+        btn('Ouvrir les réglages', go('settings'))),
+    ]
+    : [
+      h('h2', { className: 'sec' }, 'Amis ModBench'),
+      h('div', { className: 'bar' },
+        profile().friendCode ? h('span', { className: 'code-pill' }, `Mon code : ${profile().friendCode}`) : null,
+        profile().friendCode ? btn('Copier', () => { navigator.clipboard.writeText(profile().friendCode); toast('Code ami copié'); }, 'small') : null,
+        friendCodeInput,
+        btn('Ajouter', busy(addFriend), 'go')),
+      ...(f.invites || []).map((inv) => h('div', { className: 'item' },
+        h('div', { className: 'grow' },
+          h('div', { className: 't' }, `Invitation de ${(inv.from && inv.from.displayName) || inv.fromName || 'un ami'}`),
+          h('p', {}, `${inv.instanceName || 'Partie en ligne'} · ${inv.e4mcAddress}`)),
+        btn('Rejoindre', busy(async () => { await joinFriend(inv.e4mcAddress, inv.packShare); await call('dismissInvite', inv.id); draw(); }), 'go'),
+        btn('Ignorer', async () => { await call('dismissInvite', inv.id); draw(); }, 'plain'))),
+      ...(f.incoming || []).map((req) => h('div', { className: 'item' },
+        skinFace(req, 36),
+        h('div', { className: 'grow' }, h('div', { className: 't' }, req.displayName), h('p', {}, `Demande d'ami · ${req.friendCode}`)),
+        btn('Accepter', busy(async () => { await call('respondFriend', req.id, true); draw(); }), 'go'),
+        btn('Refuser', async () => { await call('respondFriend', req.id, false); draw(); }, 'plain'))),
+      ...(friendRows.length ? friendRows : [h('p', { className: 'sub' }, 'Aucun ami pour l\'instant. Partage ton code ami ou ajoutes-en un ci-dessus.')]),
+    ];
+
+  return [
+    ...friendsSection,
+    h('h2', { className: 'sec' }, 'Héberger une partie (e4mc)'),
     m.online ? h('div', { className: 'item' }, h('div', { className: 'grow' }, h('div', { className: 't' }, 'Dernier monde ouvert en ligne'), h('p', {}, m.online)), btn('Copier l\'invitation', busy(() => call('invite', m.online)), 'go')) : null,
-    has ? h('p', { className: 'sub' }, 'En jeu : Échap, puis « Ouvrir au LAN ». Reviens ici pour copier l\'invitation : elle contient l\'adresse et la liste de mods.')
-      : h('div', { className: 'field' }, h('div', { className: 'grow path' }, 'Joue avec des amis à distance, sans serveur ni réglage de box. Utilise le mod libre e4mc, qui relaie la partie par Internet.'), btn('Activer', busy(async () => { await call('enableOnline'); draw(); }), 'go')),
-    h('h2', { className: 'sec' }, 'Rejoindre'),
+    hasE4mc ? h('p', { className: 'sub' }, 'En jeu : Échap, puis « Ouvrir au LAN ». Tes amis verront automatiquement le bouton « Rejoindre ».')
+      : h('div', { className: 'field' }, h('div', { className: 'grow path' }, 'Joue avec des amis à distance, sans serveur ni réglage de box. Utilise le mod libre e4mc, qui relaie la partie par Internet.'), btn('Activer e4mc', busy(async () => { await call('enableOnline'); draw(); }), 'go')),
+    mmc && !hasCsl ? h('div', { className: 'field' }, h('div', { className: 'grow path' }, 'Pour voir les skins virtuels de tes amis en jeu, installe CustomSkinLoader sur cette instance.'), btn('Activer les skins', busy(async () => { await call('enableSkins'); draw(); }))) : null,
+    h('h2', { className: 'sec' }, 'Rejoindre par adresse ou lien'),
     h('div', { className: 'bar' }, addr, btn('Rejoindre', busy(join), 'go')),
     h('h2', { className: 'sec' }, 'Sur ton réseau local'),
     ...(m.lan.length ? m.lan.map((w) => h('div', { className: 'item' }, h('div', { className: 'grow' }, h('div', { className: 't' }, w.name), h('p', {}, w.address)), btn('Rejoindre', busy(() => call('launch', i.id, w.address)), 'go')))
-      : [h('p', { className: 'sub' }, 'Aucun monde ouvert. Ils apparaissent ici dès que quelqu\'un clique sur « Ouvrir au LAN ».')])].filter(Boolean);
+      : [h('p', { className: 'sub' }, 'Aucun monde ouvert. Ils apparaissent ici dès que quelqu\'un clique sur « Ouvrir au LAN ».')]),
+  ].filter(Boolean);
 }
 
 // ---- Partage ----
@@ -454,6 +658,7 @@ function viewSettings() {
   const folder = (key, label, help) => h('div', { className: 'field' }, h('div', { className: 'grow' }, h('div', {}, label), h('div', { className: 'path' }, s[key] || help)), btn('Changer', () => quiet(call('pickFolder', key))));
   const check = (key, label) => h('div', { className: 'field' }, h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: s[key], onchange: (e) => { s[key] = e.target.checked; quiet(call('set', key, e.target.checked)); } }), label));
   const key = h('input', { type: 'password', placeholder: S.hasKey ? 'Clé enregistrée' : 'Colle ta clé', ariaLabel: 'Clé API CurseForge', autocomplete: 'off' });
+  const socialUrl = h('input', { value: s.socialApi || '', placeholder: 'https://modbench-social.<sous-domaine>.workers.dev', ariaLabel: 'Service Cloudflare Amis' });
   const links = Object.entries(s.links || {});
   const name = (id) => (S.instances.find((i) => i.id === id) || { name: 'instance supprimée' }).name;
   return [h('h2', { className: 'sec' }, 'Dossiers'),
@@ -461,6 +666,9 @@ function viewSettings() {
     h('h2', { className: 'sec' }, 'Installation automatique'),
     check('auto', 'Installer dès qu\'un fichier compatible arrive dans le dossier surveillé'),
     check('trashOriginal', 'Mettre l\'original à la corbeille après installation'),
+    h('h2', { className: 'sec' }, 'Amis & Profils (Cloudflare)'),
+    h('div', { className: 'field' }, h('div', { className: 'grow' }, h('div', { className: 'path' }, 'Petit service serverless qui relie les joueurs (code ami, statut en ligne, invitations). La partie reste hébergée sur ton PC via e4mc.'))),
+    h('div', { className: 'field' }, socialUrl, btn('Enregistrer', () => quiet(call('setSocialApi', socialUrl.value)), 'go')),
     h('h2', { className: 'sec' }, 'Clé API CurseForge'),
     h('div', { className: 'field' }, h('div', { className: 'grow' }, h('div', { className: 'path' }, 'Facultative. Elle affiche les résultats CurseForge dans « Parcourir » et reste chiffrée sur ce PC.')),
       btn('Obtenir une clé', () => quiet(call('openExternal', 'https://console.curseforge.com/')))),
@@ -529,8 +737,230 @@ function copyDialog(i) {
   h('label', { className: 'check' }, worlds, 'Copier les mondes'), foot));
 }
 
+function skinEditorDialog(initialBase64, onSave) {
+  const ed = document.createElement('dialog');
+  ed.className = 'wide-dlg';
+  document.body.append(ed);
+
+  const tex = document.createElement('canvas');
+  tex.width = 64;
+  tex.height = 64;
+  const tg = tex.getContext('2d', { willReadFrequently: true });
+
+  const PARTS = [
+    { id: 'face', label: 'Visage', x: 8, y: 8, w: 8, h: 8 },
+    { id: 'head_back', label: 'Tête (dos)', x: 24, y: 8, w: 8, h: 8 },
+    { id: 'torso', label: 'Torse', x: 20, y: 20, w: 8, h: 12 },
+    { id: 'torso_back', label: 'Torse (dos)', x: 32, y: 20, w: 8, h: 12 },
+    { id: 'arm', label: 'Bras', x: 44, y: 20, w: 4, h: 12, pair: { x: 36, y: 52 } },
+    { id: 'leg', label: 'Jambes', x: 4, y: 20, w: 4, h: 12, pair: { x: 20, y: 52 } },
+    { id: 'all', label: 'Tout (64×64)', x: 0, y: 0, w: 64, h: 64 },
+  ];
+  const PALETTE = ['#111111', '#ffffff', '#c6906b', '#8d5524', '#4a3222', '#ef4444', '#f97316', '#eab308', '#22c55e', '#059669', '#06b6d4', '#3b82f6', '#6366f1', '#a855f7', '#ec4899', '#64748b'];
+
+  let part = PARTS[0];
+  let tool = 'draw';
+  let color = '#22c55e';
+  let mirror = true;
+  let painting = false;
+
+  const editorCanvas = h('canvas', { width: 256, height: 256, className: 'ed-canvas' });
+  const eg = editorCanvas.getContext('2d');
+  const prevFront = h('canvas', { width: 96, height: 192, className: 'ed-prev' });
+  const prevBack = h('canvas', { width: 96, height: 192, className: 'ed-prev' });
+
+  const renderPreview = () => {
+    const drawChar = (c, back) => {
+      const g = c.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      g.clearRect(0, 0, c.width, c.height);
+      const u = 6; // 16 * 6 = 96, 32 * 6 = 192
+      // Tete (8x8)
+      g.drawImage(tex, back ? 24 : 8, 8, 8, 8, 4 * u, 0, 8 * u, 8 * u);
+      // Torse (8x12)
+      g.drawImage(tex, back ? 32 : 20, 20, 8, 12, 4 * u, 8 * u, 8 * u, 12 * u);
+      // Bras (4x12)
+      g.drawImage(tex, back ? 52 : 44, 20, 4, 12, 0, 8 * u, 4 * u, 12 * u);
+      g.drawImage(tex, back ? 44 : 36, 52, 4, 12, 12 * u, 8 * u, 4 * u, 12 * u);
+      // Jambes (4x12)
+      g.drawImage(tex, back ? 12 : 4, 20, 4, 12, 4 * u, 20 * u, 4 * u, 12 * u);
+      g.drawImage(tex, back ? 28 : 20, 52, 4, 12, 8 * u, 20 * u, 4 * u, 12 * u);
+    };
+    drawChar(prevFront, false);
+    drawChar(prevBack, true);
+  };
+
+  const renderEditor = () => {
+    eg.imageSmoothingEnabled = false;
+    eg.clearRect(0, 0, 256, 256);
+    // Damier de fond
+    const cellW = 256 / part.w;
+    const cellH = 256 / part.h;
+    const cell = Math.min(cellW, cellH);
+    const ox = Math.floor((256 - part.w * cell) / 2);
+    const oy = Math.floor((256 - part.h * cell) / 2);
+    for (let y = 0; y < part.h; y++) {
+      for (let x = 0; x < part.w; x++) {
+        eg.fillStyle = (x + y) % 2 ? '#262626' : '#1f1f1f';
+        eg.fillRect(ox + x * cell, oy + y * cell, cell, cell);
+      }
+    }
+    eg.drawImage(tex, part.x, part.y, part.w, part.h, ox, oy, part.w * cell, part.h * cell);
+    eg.strokeStyle = 'rgba(255,255,255,0.08)';
+    eg.lineWidth = 1;
+    if (part.w <= 16) {
+      for (let x = 0; x <= part.w; x++) { eg.beginPath(); eg.moveTo(ox + x * cell, oy); eg.lineTo(ox + x * cell, oy + part.h * cell); eg.stroke(); }
+      for (let y = 0; y <= part.h; y++) { eg.beginPath(); eg.moveTo(ox, oy + y * cell); eg.lineTo(ox + part.w * cell, oy + y * cell); eg.stroke(); }
+    }
+    renderPreview();
+  };
+
+  const plot = (px, py, hex, erase = false) => {
+    if (px < 0 || py < 0 || px >= 64 || py >= 64) return;
+    if (erase) tg.clearRect(px, py, 1, 1);
+    else { tg.fillStyle = hex; tg.fillRect(px, py, 1, 1); }
+  };
+
+  const floodFill = (rx, ry, targetHex, erase) => {
+    const start = tg.getImageData(part.x + rx, part.y + ry, 1, 1).data;
+    const key = (d) => `${d[0]},${d[1]},${d[2]},${d[3]}`;
+    const startKey = key(start);
+    const stack = [[rx, ry]];
+    const seen = new Set();
+    while (stack.length) {
+      const [cx, cy] = stack.pop();
+      const k = `${cx},${cy}`;
+      if (seen.has(k) || cx < 0 || cy < 0 || cx >= part.w || cy >= part.h) continue;
+      const d = tg.getImageData(part.x + cx, part.y + cy, 1, 1).data;
+      if (key(d) !== startKey) continue;
+      seen.add(k);
+      plot(part.x + cx, part.y + cy, targetHex, erase);
+      if (part.pair && mirror) plot(part.pair.x + cx, part.pair.y + cy, targetHex, erase);
+      stack.push([cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]);
+    }
+  };
+
+  const applyAt = (ev) => {
+    const rect = editorCanvas.getBoundingClientRect();
+    const cell = Math.min(256 / part.w, 256 / part.h);
+    const ox = Math.floor((256 - part.w * cell) / 2);
+    const oy = Math.floor((256 - part.h * cell) / 2);
+    const rx = Math.floor(((ev.clientX - rect.left) * (256 / rect.width) - ox) / cell);
+    const ry = Math.floor(((ev.clientY - rect.top) * (256 / rect.height) - oy) / cell);
+    if (rx < 0 || ry < 0 || rx >= part.w || ry >= part.h) return;
+    if (tool === 'pick') {
+      const d = tg.getImageData(part.x + rx, part.y + ry, 1, 1).data;
+      if (d[3] > 0) {
+        color = '#' + [d[0], d[1], d[2]].map((n) => n.toString(16).padStart(2, '0')).join('');
+        colorInput.value = color;
+      }
+      tool = 'draw';
+      drawTools();
+      return;
+    }
+    if (tool === 'fill') {
+      floodFill(rx, ry, color, false);
+      renderEditor();
+      return;
+    }
+    const erase = tool === 'erase';
+    plot(part.x + rx, part.y + ry, color, erase);
+    if (mirror) {
+      if (part.pair) plot(part.pair.x + (part.w - 1 - rx), part.pair.y + ry, color, erase);
+      else if (part.w <= 16) plot(part.x + (part.w - 1 - rx), part.y + ry, color, erase);
+    }
+    renderEditor();
+  };
+
+  editorCanvas.onpointerdown = (e) => { painting = true; editorCanvas.setPointerCapture(e.pointerId); applyAt(e); };
+  editorCanvas.onpointermove = (e) => { if (painting && (tool === 'draw' || tool === 'erase')) applyAt(e); };
+  editorCanvas.onpointerup = () => { painting = false; };
+
+  const partBar = h('div', { className: 'seg' });
+  const drawParts = () => partBar.replaceChildren(...PARTS.map((p) => btn(p.label, () => { part = p; drawParts(); renderEditor(); }, p === part ? 'on' : '')));
+  partBar.onclick = (e) => {
+    const idx = [...partBar.children].indexOf(e.target);
+    if (idx >= 0) [...partBar.children].forEach((b, k) => b.setAttribute('aria-selected', String(k === idx)));
+  };
+
+  const colorInput = h('input', { type: 'color', value: color, oninput: (e) => { color = e.target.value; tool = 'draw'; drawTools(); } });
+  const toolBar = h('div', { className: 'bar' });
+  const drawTools = () => {
+    toolBar.replaceChildren(
+      ...[['draw', 'Crayon'], ['erase', 'Gomme'], ['fill', 'Remplir'], ['pick', 'Pipette']].map(([id, label]) =>
+        btn(label, () => { tool = id; drawTools(); }, tool === id ? 'go small' : 'small')),
+      h('label', { className: 'check', style: 'margin-left:auto' }, h('input', { type: 'checkbox', checked: mirror, onchange: (e) => { mirror = e.target.checked; } }), 'Miroir'),
+    );
+  };
+  const palBar = h('div', { className: 'pal' }, colorInput, ...PALETTE.map((c) => h('button', {
+    type: 'button', className: 'swatch', style: `background:${c}`, title: c,
+    onclick: () => { color = c; colorInput.value = c; if (tool === 'erase' || tool === 'pick') { tool = 'draw'; drawTools(); } },
+  })));
+
+  drawParts();
+  partBar.firstChild.setAttribute('aria-selected', 'true');
+  drawTools();
+
+  const img = new Image();
+  img.onload = () => { tg.clearRect(0, 0, 64, 64); tg.drawImage(img, 0, 0, 64, 64); renderEditor(); };
+  img.src = `data:image/png;base64,${initialBase64}`;
+
+  ed.replaceChildren(
+    h('h2', {}, 'Éditeur de skin ModBench'),
+    partBar,
+    h('div', { className: 'ed-wrap' },
+      h('div', { className: 'ed-left' }, toolBar, editorCanvas, palBar),
+      h('div', { className: 'ed-right' },
+        h('div', { className: 'sub' }, 'Aperçu en direct (visible par les autres joueurs)'),
+        h('div', { className: 'ed-prevs' }, prevFront, prevBack))),
+    h('div', { className: 'acts', style: 'margin-top:14px' },
+      btn('Annuler', () => { ed.close(); ed.remove(); }),
+      btn('Appliquer ce skin', () => {
+        const b64 = tex.toDataURL('image/png').replace(/^data:image\/png;base64,/, '');
+        ed.close();
+        ed.remove();
+        onSave(b64);
+      }, 'go')),
+  );
+  ed.onclose = () => ed.remove();
+  ed.showModal();
+}
+
+function crashDialog(info) {
+  const cd = document.createElement('dialog');
+  cd.className = 'wide-dlg';
+  document.body.append(cd);
+  let mode = info.crashReport ? 'report' : 'log';
+  const pre = h('pre', { className: 'crash-log' });
+  const tabs = h('div', { className: 'seg' });
+  const renderLog = () => {
+    const text = mode === 'report' ? (info.crashReport || 'Aucun rapport de crash.') : (info.latestLog || 'Journal vide.');
+    pre.textContent = text;
+    tabs.replaceChildren(
+      info.crashReport ? h('button', { type: 'button', 'aria-selected': String(mode === 'report'), onclick: () => { mode = 'report'; renderLog(); } }, info.crashFile || 'Rapport de crash') : null,
+      h('button', { type: 'button', 'aria-selected': String(mode === 'log'), onclick: () => { mode = 'log'; renderLog(); } }, 'latest.log'),
+    );
+    if (mode === 'log') pre.scrollTop = pre.scrollHeight;
+  };
+  renderLog();
+  cd.replaceChildren(
+    h('h2', {}, `Minecraft a planté — ${info.instanceName}`),
+    h('p', { className: 'sub', style: 'margin:0 0 10px' }, `${info.mc}${info.loader ? ` · ${LOADER[info.loader] || info.loader}` : ''}${info.exitCode ? ` · code ${info.exitCode}` : ''}`),
+    h('div', { className: 'crash-summary' }, info.summary),
+    tabs,
+    pre,
+    h('div', { className: 'acts', style: 'margin-top:12px' },
+      btn('Ouvrir le dossier logs', () => quiet(call('openFolder', info.instanceId, info.crashReport ? 'crash-reports' : 'logs'))),
+      btn('Copier les logs', () => { navigator.clipboard.writeText(pre.textContent); toast('Logs copiés'); }, 'go'),
+      btn('Fermer', () => { cd.close(); cd.remove(); })),
+  );
+  cd.onclose = () => cd.remove();
+  cd.showModal();
+}
+
 // ---- Evenements ----
 $('#account').onclick = accountDialog;
+bench.on('crash', crashDialog);
 bench.on('lan', () => { if (tab === 'multi' && document.activeElement.tagName !== 'INPUT') draw(); });
 bench.on('shared', async () => sharedDialog(await call('incoming')));
 bench.on('toast', (t) => toast(t.text, t.tone));

@@ -11,7 +11,10 @@ const { inspect, mismatch } = require('./core/inspect');
 const setup = require('./core/setup');
 const share = require('./core/share');
 const { listenLan } = require('./core/lan');
-const { sharePage, version } = require('../package.json');
+const account = require('./core/account');
+const { SocialClient } = require('./core/social');
+const crash = require('./core/crash');
+const { sharePage, socialApi, version } = require('../package.json');
 const { FolderWatcher } = require('./core/watcher');
 
 if (process.env.MODBENCH_DATA) app.setPath('userData', process.env.MODBENCH_DATA);
@@ -19,18 +22,61 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 let win;
 let settings;
+const social = new SocialClient();
 const settingsFile = () => path.join(app.getPath('userData'), 'reglages.json');
 const staging = () => path.join(app.getPath('userData'), 'telechargements');
 const send = (ch, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch, data); };
 const toast = (text, tone = 'ok') => send('toast', { text, tone });
 
+const defaultProfile = () => ({
+  id: null,
+  secretEnc: null,
+  secretPlain: null,
+  friendCode: null,
+  pseudo: '',
+  skinType: 'gallery',
+  skinId: 'steve',
+  skinModel: 'classic',
+  skinData: null,
+  useMsName: false,
+  useMsSkin: false,
+});
+
+function readSecret() {
+  const p = settings.profile || {};
+  if (p.secretEnc) {
+    try { return safeStorage.decryptString(Buffer.from(p.secretEnc, 'base64')); } catch { return null; }
+  }
+  return p.secretPlain || null;
+}
+
+function storeSecret(secret) {
+  if (!secret) { settings.profile.secretEnc = null; settings.profile.secretPlain = null; return; }
+  if (safeStorage.isEncryptionAvailable()) {
+    settings.profile.secretEnc = safeStorage.encryptString(secret).toString('base64');
+    settings.profile.secretPlain = null;
+  } else {
+    settings.profile.secretPlain = secret;
+    settings.profile.secretEnc = null;
+  }
+}
+
+const effectiveApiUrl = () => (process.env.MODBENCH_API || settings.socialApi || socialApi || '').replace(/\/+$/, '');
+
 function loadSettings() {
   const home = app.getPath('home');
   const cf = path.join(home, 'curseforge', 'minecraft', 'Instances');
-  settings = { multimc: null, curseforge: fs.existsSync(cf) ? cf : null, watch: app.getPath('downloads'), auto: true, trashOriginal: false, active: null, links: {}, cfKey: null, playerName: '' };
+  settings = {
+    multimc: null, curseforge: fs.existsSync(cf) ? cf : null, watch: app.getPath('downloads'),
+    auto: true, trashOriginal: false, active: null, links: {}, cfKey: null, playerName: '',
+    socialApi: '', profile: defaultProfile(),
+  };
   try { Object.assign(settings, JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))); } catch { /* premier lancement */ }
+  settings.profile = { ...defaultProfile(), ...(settings.profile || {}) };
+  if (!settings.profile.pseudo && settings.playerName) settings.profile.pseudo = settings.playerName;
   if (!instances.multimcRoot(settings.multimc)) settings.multimc = instances.detectMultimc(home) || path.join(app.getPath('userData'), 'MultiMC');
   settings.javaDir = path.join(app.getPath('userData'), 'java');
+  social.configure({ apiUrl: effectiveApiUrl(), id: settings.profile.id, secret: readSecret() });
 }
 function save() {
   const f = settingsFile();
@@ -258,31 +304,160 @@ function prepare() {
   })();
   return preparing;
 }
-/** Nom des comptes connectes dans MultiMC ; aucun jeton n'est lu ailleurs ni conserve. */
+/** Nom des comptes Microsoft connectes dans MultiMC ; aucun jeton n'est lu ailleurs ni conserve. */
 function accounts() {
   try {
     const j = JSON.parse(fs.readFileSync(path.join(instances.multimcRoot(settings.multimc), 'accounts.json'), 'utf8'));
-    return j.accounts.map((a) => ({ name: a.profile && a.profile.name, active: !!a.active })).filter((a) => a.name);
+    return j.accounts
+      .filter((a) => a.type !== 'Offline' && a.profile && a.profile.name)
+      .map((a) => ({ name: a.profile.name, uuid: a.profile.id || null, active: !!a.active }));
   } catch { return []; }
 }
-function startMultimc(args) {
+function activeMsAccount() {
+  const list = accounts();
+  return list.find((a) => a.active) || list[0] || null;
+}
+function effectivePseudo() {
+  const ms = activeMsAccount();
+  if (settings.profile.useMsName && ms) return ms.name;
+  return settings.profile.pseudo || 'Joueur';
+}
+let crashTimer = null;
+function stopCrashWatch() {
+  if (crashTimer) { clearInterval(crashTimer); crashTimer = null; }
+}
+function reportCrash(inst, launchTime, exitCode = null) {
+  const found = crash.inspectGameCrash(inst.gameDir, launchTime);
+  if (!found && (exitCode === null || exitCode === 0)) return false;
+  stopCrashWatch();
+  const latestLog = found ? found.latestLog : crash.tailLines(path.join(inst.gameDir, 'logs', 'latest.log'), 250);
+  send('crash', {
+    instanceId: inst.id,
+    instanceName: inst.name,
+    mc: inst.mc,
+    loader: inst.loader,
+    crashFile: found ? found.crashFile : null,
+    crashReport: found ? found.crashReport : '',
+    latestLog,
+    summary: found ? found.summary : crash.diagnoseCrash(latestLog || `Code de sortie : ${exitCode}`),
+    exitCode,
+  });
+  return true;
+}
+function watchCrash(inst, launchTime) {
+  stopCrashWatch();
+  const deadline = launchTime + 15 * 60e3;
+  crashTimer = setInterval(() => {
+    if (Date.now() > deadline) return stopCrashWatch();
+    reportCrash(inst, launchTime);
+  }, 2500);
+  crashTimer.unref();
+}
+function startMultimc(args, onExit) {
   const root = instances.multimcRoot(settings.multimc);
   const p = spawn(path.join(root, 'MultiMC.exe'), args, { cwd: root, detached: true, stdio: 'ignore' });
   p.on('error', (e) => toast(`MultiMC ne démarre pas : ${e.message}`, 'error'));
+  if (onExit) p.on('exit', onExit);
   p.unref();
 }
+let lastLaunchAt = 0;
 async function play(id, server) {
   const i = need(id);
   if (i.source === 'curseforge') throw new Error('Copie d\'abord ce profil vers MultiMC');
   if (server && !share.SERVER.test(server)) throw new Error('Adresse de serveur invalide');
-  if (!accounts().length) { startMultimc([]); throw new Error('Connecte ton compte Microsoft dans MultiMC (Comptes, en haut à droite), puis reviens cliquer sur Jouer'); }
   try { await setup.setJava(i, await setup.ensureJava(settings, setup.javaFor(i.mc) || 21, settings.javaDir, bar('Installation de Java'))); }
   finally { send('progress', null); }
+  const ms = activeMsAccount();
+  const useMs = !!(settings.profile.useMsName && ms);
+  const pseudo = effectivePseudo();
+  if (!useMs) account.ensureOfflineAccount(instances.multimcRoot(settings.multimc), pseudo);
+  if (effectiveApiUrl()) account.syncSkinConfig(i.gameDir, effectiveApiUrl());
   const args = ['--launch', i.folder];
+  if (!useMs) args.push('--offline', '--name', pseudo);
   if (server) args.push('--server', server);
-  else if (settings.playerName) args.push('--offline', '--name', settings.playerName);
-  startMultimc(args);
-  toast('Minecraft démarre…');
+  const launchTime = Date.now();
+  startMultimc(args, (code) => {
+    if (code && code !== 0) setTimeout(() => reportCrash(i, launchTime, code), 500);
+  });
+  watchCrash(i, launchTime);
+  lastLaunchAt = launchTime;
+  sendPresence().catch(() => {});
+  toast(`Minecraft démarre (${pseudo})…`);
+}
+
+function skinPayloadForServer(p) {
+  const ms = activeMsAccount();
+  const gallery = account.GALLERY_SKINS.find((g) => g.id === p.skinId) || account.GALLERY_SKINS[0];
+  let skinType = p.skinType;
+  let skinData;
+  let skinModel = p.skinModel || 'classic';
+  if (p.useMsSkin && ms) {
+    skinType = 'microsoft';
+  } else if (p.skinType === 'custom' && p.skinData) {
+    skinType = 'custom';
+    skinData = p.skinData;
+  } else {
+    // Upload le PNG genere de la galerie pour que CustomSkinLoader l'affiche en jeu
+    skinType = 'custom';
+    skinData = account.renderGallerySkinPng(gallery.id).toString('base64');
+    skinModel = gallery.model;
+  }
+  return {
+    pseudo: p.pseudo || 'Joueur',
+    skinType,
+    skinId: p.skinId || 'steve',
+    skinModel,
+    ...(skinData ? { skinData } : {}),
+    msName: ms ? ms.name : null,
+    msUuid: ms ? ms.uuid : null,
+    useMsName: !!p.useMsName,
+    useMsSkin: !!p.useMsSkin,
+  };
+}
+
+let registering = null;
+let registerCooldownUntil = 0;
+async function ensureSocialRegistered() {
+  if (!effectiveApiUrl()) return false;
+  if (social.ready) return true;
+  if (Date.now() < registerCooldownUntil) return false;
+  registering = registering || (async () => {
+    try {
+      const pseudo = account.PSEUDO_RE.test(settings.profile.pseudo) ? settings.profile.pseudo : `Joueur_${Math.floor(1000 + Math.random() * 9000)}`;
+      const res = await social.register(pseudo);
+      settings.profile.id = res.profile.id;
+      settings.profile.friendCode = res.profile.friendCode;
+      if (!settings.profile.pseudo) settings.profile.pseudo = res.profile.pseudo;
+      storeSecret(res.secret);
+      social.configure({ apiUrl: effectiveApiUrl(), id: res.profile.id, secret: res.secret });
+      await social.updateProfile(skinPayloadForServer(settings.profile)).catch(() => {});
+      save();
+      send('state');
+      return true;
+    } catch (e) {
+      if (/429|limite|trop/i.test(e.message)) registerCooldownUntil = Date.now() + 65_000;
+      throw e;
+    } finally { registering = null; }
+  })();
+  return registering;
+}
+
+async function sendPresence() {
+  if (!effectiveApiUrl()) return;
+  if (!social.ready) await ensureSocialRegistered().catch(() => {});
+  if (!social.ready) return;
+  const inst = settings.active && find(settings.active);
+  const addr = onlineAddress();
+  const playing = Date.now() - lastLaunchAt < 3 * 3600e3;
+  const status = addr ? 'hosting' : (playing ? 'playing' : 'online');
+  await social.presence({
+    status,
+    instanceName: inst ? inst.name : null,
+    mcVersion: inst ? inst.mc : null,
+    loader: inst ? inst.loader : null,
+    e4mcAddress: addr || null,
+    packShare: null,
+  });
 }
 
 // ---- Partage ----
@@ -373,9 +548,16 @@ const handlers = {
   state() {
     const list = all();
     if (!list.some((i) => i.id === settings.active)) { settings.active = list[0] ? list[0].id : null; save(); watchActive(); }
+    const p = settings.profile;
     return {
       instances: list, active: settings.active, version, accounts: accounts(), hasKey: !!cfKey(), multimcOk: !!instances.multimcRoot(settings.multimc),
-      settings: { multimc: settings.multimc, curseforge: settings.curseforge, watch: settings.watch, auto: settings.auto, trashOriginal: settings.trashOriginal, links: settings.links, playerName: settings.playerName },
+      settings: { multimc: settings.multimc, curseforge: settings.curseforge, watch: settings.watch, auto: settings.auto, trashOriginal: settings.trashOriginal, links: settings.links, playerName: settings.playerName, socialApi: effectiveApiUrl() },
+      profile: {
+        id: p.id, friendCode: p.friendCode, pseudo: p.pseudo, effectivePseudo: effectivePseudo(),
+        skinType: p.skinType, skinId: p.skinId, skinModel: p.skinModel, skinData: p.skinData,
+        useMsName: !!p.useMsName, useMsSkin: !!p.useMsSkin,
+      },
+      gallery: account.GALLERY_SKINS,
       inbox: inbox.map(({ info, ...x }) => x),
     };
   },
@@ -396,7 +578,7 @@ const handlers = {
   },
   openFolder(id, sub) {
     const i = need(id);
-    if (['mods', 'datapacks', 'shaderpacks', 'resourcepacks', 'saves'].includes(sub)) {
+    if (['mods', 'datapacks', 'shaderpacks', 'resourcepacks', 'saves', 'logs', 'crash-reports'].includes(sub)) {
       const d = path.join(i.gameDir, sub);
       fs.mkdirSync(d, { recursive: true });
       return shell.openPath(d);
@@ -404,12 +586,98 @@ const handlers = {
   launch: (id, server) => play(id, server),
   openAccounts: async () => { await prepare(); startMultimc([]); },
   setName(v) {
-    if (v && !/^\w{3,16}$/.test(v)) throw new Error('3 à 16 caractères : lettres, chiffres ou _');
-    settings.playerName = v; save(); send('state');
+    if (v && !account.PSEUDO_RE.test(v)) throw new Error('3 à 16 caractères : lettres, chiffres ou _');
+    settings.playerName = v; settings.profile.pseudo = v; save(); send('state');
+  },
+  async saveProfile(patch) {
+    const pseudo = String(patch.pseudo || '').trim();
+    if (!account.PSEUDO_RE.test(pseudo)) throw new Error('Pseudo : 3 à 16 caractères (lettres, chiffres ou _)');
+    const skinType = ['gallery', 'custom', 'microsoft'].includes(patch.skinType) ? patch.skinType : 'gallery';
+    const skinId = String(patch.skinId || 'steve').slice(0, 40);
+    const skinModel = ['classic', 'slim'].includes(patch.skinModel) ? patch.skinModel : 'classic';
+    const skinData = skinType === 'custom' ? (patch.skinData || settings.profile.skinData) : null;
+    if (skinType === 'custom' && !skinData) throw new Error('Importe un fichier PNG pour ton skin');
+    Object.assign(settings.profile, {
+      pseudo,
+      skinType,
+      skinId,
+      skinModel,
+      skinData,
+      useMsName: !!patch.useMsName,
+      useMsSkin: !!patch.useMsSkin,
+    });
+    settings.playerName = pseudo;
+    save();
+    if (effectiveApiUrl()) {
+      await ensureSocialRegistered();
+      await social.updateProfile(skinPayloadForServer(settings.profile));
+    }
+    send('state');
+    toast('Profil enregistré');
+  },
+  async pickSkinPng() {
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Skin Minecraft (PNG)', extensions: ['png'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    return account.parseSkinPng(fs.readFileSync(r.filePaths[0]));
+  },
+  renderGallerySkin: (id) => account.renderGallerySkinPng(id).toString('base64'),
+  async setSocialApi(url) {
+    const clean = String(url || '').trim().replace(/\/+$/, '');
+    if (clean && !/^https?:\/\//i.test(clean)) throw new Error('Adresse invalide (https://...)');
+    settings.socialApi = clean;
+    settings.profile.id = null;
+    settings.profile.friendCode = null;
+    storeSecret(null);
+    social.configure({ apiUrl: effectiveApiUrl(), id: null, secret: null });
+    save();
+    if (effectiveApiUrl()) await ensureSocialRegistered();
+    send('state');
+  },
+  async friends() {
+    if (!effectiveApiUrl()) return { configured: false, friends: [], incoming: [], outgoing: [], invites: [] };
+    await ensureSocialRegistered();
+    const res = await social.friends();
+    return { configured: true, ...res };
+  },
+  async addFriend(code) {
+    await ensureSocialRegistered();
+    const r = await social.requestFriend(code);
+    toast(r.status === 'accepted' ? `${r.friend.displayName} ajouté à tes amis !` : `Demande envoyée à ${r.friend.displayName}`);
+    return r;
+  },
+  async respondFriend(friendId, accept) {
+    await ensureSocialRegistered();
+    await social.respondFriend(friendId, accept);
+    toast(accept ? 'Ami ajouté' : 'Demande refusée');
+  },
+  async removeFriend(friendId) {
+    await ensureSocialRegistered();
+    await social.removeFriend(friendId);
+    toast('Ami retiré');
+  },
+  async inviteFriend(friendId, address) {
+    await ensureSocialRegistered();
+    const inst = settings.active && find(settings.active);
+    let packShare = null;
+    if (inst) {
+      try { packShare = share.encode(await exportPack(inst.id, address)); } catch { /* optionnel */ }
+    }
+    await social.invite(friendId, { e4mcAddress: address, instanceName: inst ? inst.name : null, packShare });
+    toast('Invitation envoyée');
+  },
+  async dismissInvite(id) {
+    await ensureSocialRegistered();
+    await social.dismissInvite(id);
   },
   multiplayer: () => ({ lan, online: onlineAddress() }),
   async enableOnline() {
     const r = await installRemote({ source: 'modrinth', id: E4MC, type: 'mod', title: 'Multijoueur' });
+    return r;
+  },
+  async enableSkins() {
+    const inst = need(settings.active);
+    const r = await installRemote({ source: 'modrinth', id: 'customskinloader', type: 'mod', title: 'Skins virtuels' });
+    if (effectiveApiUrl()) account.syncSkinConfig(inst.gameDir, effectiveApiUrl());
     return r;
   },
   async invite(address) { clipboard.writeText(linkOf(await exportPack(settings.active, address))); toast('Invitation copiée : colle-la à tes amis'); },
@@ -531,6 +799,8 @@ app.whenReady().then(() => {
   if (app.isPackaged && !process.env.MODBENCH_DATA) app.setAsDefaultProtocolClient('modbench');
   openArg(process.argv);
   prepare().catch((e) => toast(`Installation de MultiMC impossible : ${e.message}`, 'error'));
+  setInterval(() => { sendPresence().catch(() => {}); }, 25000).unref();
+  sendPresence().catch(() => {});
 });
 app.on('second-instance', (_e, argv) => { openArg(argv); if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.on('window-all-closed', () => app.quit());
