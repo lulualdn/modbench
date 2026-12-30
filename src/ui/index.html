@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'">
+<title>ModBench</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside>
+  <button id="account" class="account"></button>
+  <nav id="side" aria-label="Sections"></nav>
+  <div id="side-end"></div>
+</aside>
+<main>
+  <header id="head"></header>
+  <div id="tabs" role="tablist"></div>
+  <section id="view"></section>
+  <section id="web" hidden>
+    <div class="webbar">
+      <button id="wb-back" aria-label="Page précédente">←</button>
+      <button id="wb-reload" aria-label="Recharger">↻</button>
+      <input id="wb-url" aria-label="Adresse" spellcheck="false">
+      <button id="wb-ext" class="small" title="Les fichiers enregistrés dans le dossier surveillé sont aussi installés">Ouvrir dans mon navigateur</button>
+      <div id="wb-sites"></div>
+    </div>
+    <div id="wb-frame"></div>
+  </section>
+</main>
+<div id="progress" hidden><span></span><i></i></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<div id="dropzone" hidden>Dépose tes .jar, .zip ou .mrpack</div>
+<dialog id="dialog"></dialog>
+<script src="app.js"></script>
+</body>
+</html>

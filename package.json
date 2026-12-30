@@ -1,0 +1,48 @@
+{
+  "name": "modbench",
+  "productName": "ModBench",
+  "version": "1.1.0",
+  "description": "Installe des mods Minecraft dans MultiMC et CurseForge",
+  "main": "src/main.js",
+  "author": "ModBench",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "dist": "electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "local.modbench.app",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "src/ui/icon.png",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": true,
+      "artifactName": "ModBench-Installer.exe"
+    },
+    "fileAssociations": [
+      {
+        "ext": "modbench",
+        "name": "Modpack ModBench"
+      }
+    ]
+  },
+  "dependencies": {
+    "smol-toml": "^1.9.1",
+    "yauzl": "^3.4.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "yazl": "^3.3.1"
+  },
+  "sharePage": "https://lulualdn.github.io/modbench/"
+}

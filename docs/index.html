@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Ouvrir dans ModBench</title>
+<style>body{font:18px/1.5 "Segoe UI",sans-serif;max-width:32em;margin:15vh auto;padding:0 20px;background:#e9ebe4;color:#20261f}a{color:#2f6b35}#o{display:inline-block;background:#2f7d36;color:#fff;padding:12px 28px;text-decoration:none;font-weight:700}</style>
+<h1>On t'a partagé un modpack</h1><p><a id="o">Ouvrir dans ModBench</a></p><p>Pas encore l'app ? <a id="d">Installe-la</a>, puis reviens sur ce lien.</p>
+<script>
+const data = location.hash.slice(1);
+const o = document.getElementById('o');
+if (/^[\w-]+$/.test(data)) { o.href = 'modbench://' + data; location.href = o.href; } else o.remove();
+document.getElementById('d').href = 'https://github.com/' + location.hostname.split('.')[0] + '/' + location.pathname.split('/')[1] + '/releases/latest';
+</script></html>
