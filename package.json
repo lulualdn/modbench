@@ -1,7 +1,7 @@
 {
   "name": "modbench",
   "productName": "ModBench",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Installe des mods Minecraft dans MultiMC et CurseForge",
   "main": "src/main.js",
   "author": "ModBench",

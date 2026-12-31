@@ -14,6 +14,7 @@ const { listenLan } = require('./core/lan');
 const account = require('./core/account');
 const { SocialClient } = require('./core/social');
 const crash = require('./core/crash');
+const launch = require('./core/launch');
 const { sharePage, socialApi, version } = require('../package.json');
 const { FolderWatcher } = require('./core/watcher');
 
@@ -365,20 +366,34 @@ async function play(id, server) {
   const i = need(id);
   if (i.source === 'curseforge') throw new Error('Copie d\'abord ce profil vers MultiMC');
   if (server && !share.SERVER.test(server)) throw new Error('Adresse de serveur invalide');
-  try { await setup.setJava(i, await setup.ensureJava(settings, setup.javaFor(i.mc) || 21, settings.javaDir, bar('Installation de Java'))); }
-  finally { send('progress', null); }
+  let javaExe;
+  try {
+    javaExe = await setup.ensureJava(settings, setup.javaFor(i.mc) || 21, settings.javaDir, bar('Installation de Java'));
+    await setup.setJava(i, javaExe);
+  } finally { send('progress', null); }
   const ms = activeMsAccount();
   const useMs = !!(settings.profile.useMsName && ms);
   const pseudo = effectivePseudo();
-  if (!useMs) account.ensureOfflineAccount(instances.multimcRoot(settings.multimc), pseudo);
   if (effectiveApiUrl()) account.syncSkinConfig(i.gameDir, effectiveApiUrl());
-  const args = ['--launch', i.folder];
-  if (!useMs) args.push('--offline', '--name', pseudo);
-  if (server) args.push('--server', server);
   const launchTime = Date.now();
-  startMultimc(args, (code) => {
+  const onExit = (code) => {
     if (code && code !== 0) setTimeout(() => reportCrash(i, launchTime, code), 500);
-  });
+  };
+  if (useMs) {
+    const args = ['--launch', i.folder];
+    if (server) args.push('--server', server);
+    startMultimc(args, onExit);
+  } else {
+    await launch.launchDirect({
+      root: instances.multimcRoot(settings.multimc) || settings.multimc,
+      inst: i,
+      javaExe,
+      pseudo,
+      server,
+      onProgress: (name, value) => send('progress', name ? { name, value } : null),
+      onExit,
+    });
+  }
   watchCrash(i, launchTime);
   lastLaunchAt = launchTime;
   sendPresence().catch(() => {});
